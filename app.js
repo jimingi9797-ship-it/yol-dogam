@@ -1116,7 +1116,8 @@ function renderShowcase() {
   setFrameImage($('#scFrame'), {
     image: it.image, ko: it.ko, sci: it.sci
   });
-  $('#scCaption').textContent = it.size ? it.size : it.period;
+  const cap = $('#scCaption');
+  if (it.size) { cap.textContent = it.size; cap.hidden = false; } else { cap.textContent = ''; cap.hidden = true; }
   $('#scBadge').className = 'badge ' + statusCls(it.status);
   $('#scBadge').textContent = statusKo(it.status);
   $('#scCounter').textContent = `${String(i + 1).padStart(2, '0')} / ${String(list.length).padStart(2, '0')}`;
@@ -1183,7 +1184,8 @@ function renderModal() {
   wm.className = 'sc-watermark ' + (it.status || 'unknown');
   wm.innerHTML = `<span>${esc(title)}</span>`;
   setFrameImage($('#mFrame'), it);
-  $('#mCaption').textContent = it.size ? it.size : it.period;
+  const mcap = $('#mCaption');
+  if (it.size) { mcap.textContent = it.size; mcap.hidden = false; } else { mcap.textContent = ''; mcap.hidden = true; }
   $('#mBadge').className = 'badge ' + statusCls(it.status);
   $('#mBadge').textContent = statusKo(it.status);
   $('#mCounter').textContent = `${String(idx + 1).padStart(2, '0')} / ${String(list.length).padStart(2, '0')}`;

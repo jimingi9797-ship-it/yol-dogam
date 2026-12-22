@@ -94,14 +94,14 @@ body.dot-on .mode-chip{background:var(--forest);color:var(--ivory);}
   align-items:center;gap:6px;margin:14px 0 6px;
 }
 .sc-watermark{
-  position:absolute;inset:0;z-index:3;display:flex;align-items:center;justify-content:center;
+  position:absolute;inset:0;z-index:0;display:flex;align-items:center;justify-content:center;
   pointer-events:none;overflow:hidden;
 }
 .sc-watermark span{
   writing-mode:vertical-rl;text-orientation:mixed;
   font-family:var(--serif);font-weight:700;text-transform:uppercase;
-  font-size:clamp(1.2rem, 2.5vh + 0.6vw, 2.1rem);letter-spacing:.06em;line-height:.95;
-  color:#7E3A2C;opacity:.46;white-space:nowrap;
+  font-size:clamp(1.6rem, calc(2.2vh + 1.2vw), 2.6rem);letter-spacing:.06em;line-height:.95;
+  color:#7E3A2C;opacity:.62;white-space:nowrap;
 }
 .sc-watermark.extinct span{color:#7E3A2C;}
 .sc-watermark.extant span{color:#2F564B;}
@@ -112,9 +112,9 @@ body.dot-on .mode-chip{background:var(--forest);color:var(--ivory);}
 .sc-frame{
   width:100%;height:clamp(230px,40vh,380px);
   border-radius:18px;padding:10px;
-  background:linear-gradient(160deg,#F9F6EE 0%,#F0EAD9 55%,#E7E0CB 100%);
-  border:1px solid rgba(20,38,35,.10);
-  box-shadow:0 22px 44px -20px rgba(20,38,35,.38), inset 0 0 0 5px rgba(255,255,255,.28);
+  background:transparent;
+  border:1px solid rgba(20,38,35,.12);
+  box-shadow:none;
 }
 .img-frame{position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;}
 .img-frame .species-img{display:block;width:100%;height:100%;object-fit:contain;}
@@ -175,6 +175,7 @@ body.dot-on .dot-btn{background:#FAF7EE;color:var(--forest);box-shadow:none;}
   text-align:center;font-family:var(--serif-ko);font-weight:600;
   font-size:15px;color:var(--forest-2);margin:12px 0 2px;padding:0 10px;line-height:1.5;
 }
+.sc-caption[hidden]{display:none;}
 .sc-meta{display:flex;align-items:center;justify-content:center;gap:10px;margin:8px 0 4px;}
 .sc-meta.left{justify-content:flex-start;margin:2px 0 6px;}
 .sc-counter{font-size:11.5px;letter-spacing:.14em;color:var(--muted-2);font-variant-numeric:tabular-nums;}
