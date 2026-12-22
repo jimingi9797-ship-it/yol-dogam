@@ -24,6 +24,14 @@ const FEATURED_ORDER = ['tyrannosaurus', 'diplodocus', 'hatzegopteryx', 'homo_sa
 const FEATURED = FEATURED_ORDER.map(id => CURATED_BY_ID.get(id)).filter(Boolean)
   .concat(CURATED.filter(c => c.featured && !FEATURED_ORDER.includes(c.id)));
 
+/* 대표 종 전용 레트로 도트 캐릭터 스프라이트 (assets/pixel/manifest.js) */
+const PIXEL_SPRITES = window.YOL_PIXEL_SPRITES || {};
+function pixelSpriteOf(it) {
+  if (!it) return null;
+  const id = it.curatedId || it.id;
+  return (id && PIXEL_SPRITES[id]) ? PIXEL_SPRITES[id] : null;
+}
+
 /* 색상/라벨 helpers */
 const statusKo = s => (s === 'extinct' ? '멸종' : s === 'extant' ? '현존' : '확인중');
 const statusCls = s => (s === 'extinct' ? 'badge-extinct' : s === 'extant' ? 'badge-extant' : 'badge-unknown');
@@ -56,7 +64,7 @@ const state = {
   status: 'all',
   showAllSubs: false,
   dot: false,
-  dotRes: 64,
+  dotRes: 96,
   showcaseIndex: 0,
   curatedLimit: 24,
   totalSpecies: null,
@@ -67,8 +75,8 @@ const state = {
 };
 try {
   state.dot = localStorage.getItem('yol_dot') === '1';
-  const r = +(localStorage.getItem('yol_dot_res') || 64);
-  if ([48, 64, 96].includes(r)) state.dotRes = r;
+  const r = +(localStorage.getItem('yol_dot_res') || 96);
+  if ([64, 96, 128].includes(r)) state.dotRes = r;
 } catch (e) {}
 
 /* ── 네트워크 (메모리 캐시 + 타임아웃) ──────────────────────── */
@@ -916,13 +924,18 @@ function cardHTML(it, idx, listName) {
     ? `<img class="species-img" src="${esc(it.image)}" alt="${esc(it.ko)} (${esc(it.sci)}) 실제 사진" loading="lazy" decoding="async" onerror="this.closest('.img-frame').classList.add('no-img')">`
     : '';
   const noImg = it.image ? '' : ' no-img';
+  const px = it.image ? pixelSpriteOf(it) : null;
+  const pxImg = px ? `<img class="species-pixel" src="${esc(px.file)}" alt="" aria-hidden="true" loading="lazy" decoding="async" onerror="this.closest('.img-frame').classList.remove('has-pixel')">` : '';
+  const kindLabel = px ? '전용 도트' : '도트 필터';
   return `<article class="card" data-list="${listName}" data-idx="${idx}" tabindex="0" role="button" aria-label="${esc(it.ko)} 상세 보기">
     <div class="card-media">
-      <div class="img-frame${noImg}">
+      <div class="img-frame${noImg}${px ? ' has-pixel' : ''}">
         ${img}
         <canvas class="species-dot" aria-hidden="true"></canvas>
+        ${pxImg}
         <div class="img-none"><span>사진 없음</span><small>위키백과 · Wikimedia Commons · GBIF 미등록</small></div>
         <span class="badge ${statusCls(it.status)} card-badge">${statusKo(it.status)}</span>
+        <span class="dot-kind-mini">${kindLabel}</span>
       </div>
     </div>
     <button class="dot-btn card-dot-btn" type="button" data-dot-toggle="1">도트로 변환</button>
@@ -1054,7 +1067,24 @@ function setPeriodEl(el, period) {
 function setFrameImage(frame, it) {
   const img = frame.querySelector('.species-img');
   const canvas = frame.querySelector('.species-dot');
+  let pxImg = frame.querySelector('.species-pixel');
+  const px = pixelSpriteOf(it);
   frame.classList.remove('no-img');
+  frame.classList.toggle('has-pixel', !!px);
+  if (px) {
+    if (!pxImg) {
+      pxImg = document.createElement('img');
+      pxImg.className = 'species-pixel';
+      pxImg.alt = '';
+      pxImg.setAttribute('aria-hidden', 'true');
+      pxImg.decoding = 'async';
+      pxImg.onerror = () => { frame.classList.remove('has-pixel'); if (state.dot && img.complete && img.naturalWidth) drawDotForFrame(frame); };
+      frame.appendChild(pxImg);
+    }
+    if (pxImg.getAttribute('src') !== px.file) pxImg.setAttribute('src', px.file);
+  } else if (pxImg) {
+    pxImg.removeAttribute('src');
+  }
   if (it.image) {
     if (img.getAttribute('src') !== it.image) img.setAttribute('src', it.image);
     img.alt = `${it.ko} (${it.sci}) 실제 사진`;
@@ -1064,10 +1094,11 @@ function setFrameImage(frame, it) {
     img.alt = '';
     frame.classList.add('no-img');
   }
-  if (state.dot && img.complete && img.naturalWidth > 0) drawDotForFrame(frame);
   if (canvas) { canvas.width = canvas.width; }
+  if (state.dot) drawDotForFrame(frame);
 }
 function drawDotForFrame(frame) {
+  if (frame.classList.contains('has-pixel')) return; // 대표 종은 전용 도트 캐릭터 스프라이트로 변신
   const img = frame.querySelector('.species-img');
   const canvas = frame.querySelector('.species-dot');
   if (!img || !canvas || !img.naturalWidth || !img.naturalHeight) return;
@@ -1076,9 +1107,116 @@ function drawDotForFrame(frame) {
   const h = Math.max(1, Math.round(res * img.naturalHeight / img.naturalWidth));
   canvas.width = w; canvas.height = h;
   const ctx = canvas.getContext('2d');
-  ctx.imageSmoothingEnabled = false;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.clearRect(0, 0, w, h);
-  try { ctx.drawImage(img, 0, 0, w, h); } catch (e) { /* 캔버스 오염 시 무시 */ }
+  try { ctx.drawImage(img, 0, 0, w, h); } catch (e) { return; /* 캔버스 오염 시 무시 */ }
+  try {
+    const id = ctx.getImageData(0, 0, w, h);
+    stylizeDotFilter(id);
+    ctx.putImageData(id, 0, 0);
+  } catch (e) { /* 캔버스 오염 시 원본 다운샘플 유지 */ }
+}
+
+/* ── 사진 기반 일러스트 도트 필터 (일반 DB 종용) ──────────────
+   채도·대비 보정 → Median-cut 16색 팔레트 양자화 → Sobel 외곽선 검출 → 진한 픽셀 잉크 */
+function medianCutPalette(px, n, k) {
+  let boxes = [[...Array(n).keys()]];
+  const range = (box, c) => {
+    let lo = 255, hi = 0;
+    for (let i = 0; i < box.length; i++) { const v = px[box[i] * 3 + c]; if (v < lo) lo = v; if (v > hi) hi = v; }
+    return hi - lo;
+  };
+  while (boxes.length < k) {
+    let bi = -1, bestRange = -1, bestCh = 0;
+    for (let b = 0; b < boxes.length; b++) {
+      if (boxes[b].length < 2) continue;
+      for (let c = 0; c < 3; c++) {
+        const rg = range(boxes[b], c);
+        if (rg > bestRange) { bestRange = rg; bi = b; bestCh = c; }
+      }
+    }
+    if (bi < 0 || bestRange < 2) break;
+    const box = boxes[bi];
+    box.sort((a, b) => px[a * 3 + bestCh] - px[b * 3 + bestCh]);
+    const mid = box.length >> 1;
+    boxes.splice(bi, 1, box.slice(0, mid), box.slice(mid));
+  }
+  return boxes.filter(b => b.length).map(box => {
+    let r = 0, g = 0, bl = 0;
+    for (let i = 0; i < box.length; i++) { const p = box[i] * 3; r += px[p]; g += px[p + 1]; bl += px[p + 2]; }
+    return [Math.round(r / box.length), Math.round(g / box.length), Math.round(bl / box.length)];
+  });
+}
+function stylizeDotFilter(imgData) {
+  const { data, width: w, height: h } = imgData;
+  const n = w * h;
+  if (!n) return;
+  const px = new Uint8ClampedArray(n * 3);
+  const lum = new Float32Array(n);
+  const SAT = 1.38, CON = 1.14;
+  for (let i = 0; i < n; i++) {
+    const p = i * 4, r = data[p], g = data[p + 1], b = data[p + 2];
+    const l = 0.299 * r + 0.587 * g + 0.114 * b;
+    const r2 = l + (r - l) * SAT, g2 = l + (g - l) * SAT, b2 = l + (b - l) * SAT;
+    const cr = Math.max(0, Math.min(255, (r2 - 128) * CON + 128));
+    const cg = Math.max(0, Math.min(255, (g2 - 128) * CON + 128));
+    const cb = Math.max(0, Math.min(255, (b2 - 128) * CON + 128));
+    px[i * 3] = cr; px[i * 3 + 1] = cg; px[i * 3 + 2] = cb;
+    lum[i] = 0.299 * cr + 0.587 * cg + 0.114 * cb;
+  }
+  const palette = medianCutPalette(px, n, 16);
+  const idx = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = px[i * 3], g = px[i * 3 + 1], b = px[i * 3 + 2];
+    let best = 0, bd = Infinity;
+    for (let c = 0; c < palette.length; c++) {
+      const q = palette[c];
+      const d = (r - q[0]) * (r - q[0]) + (g - q[1]) * (g - q[1]) + (b - q[2]) * (b - q[2]);
+      if (d < bd) { bd = d; best = c; }
+    }
+    idx[i] = best;
+  }
+  // 양자화 색 기준 휘도 + 3×3 완화 필터(노이즈성 외곽선 방지)
+  const qlum = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const c = palette[idx[i]];
+    qlum[i] = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+  }
+  const at = (x, y) => qlum[Math.max(0, Math.min(h - 1, y)) * w + Math.max(0, Math.min(w - 1, x))];
+  const blur = new Float32Array(n);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      blur[y * w + x] = (
+        at(x - 1, y - 1) + at(x, y - 1) + at(x + 1, y - 1) +
+        at(x - 1, y) + 2 * at(x, y) + at(x + 1, y) +
+        at(x - 1, y + 1) + at(x, y + 1) + at(x + 1, y + 1)
+      ) / 10;
+    }
+  }
+  const bat = (x, y) => blur[Math.max(0, Math.min(h - 1, y)) * w + Math.max(0, Math.min(w - 1, x))];
+  const mag = new Float32Array(n);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const gx = -bat(x - 1, y - 1) - 2 * bat(x - 1, y) - bat(x - 1, y + 1) + bat(x + 1, y - 1) + 2 * bat(x + 1, y) + bat(x + 1, y + 1);
+      const gy = -bat(x - 1, y - 1) - 2 * bat(x, y - 1) - bat(x + 1, y - 1) + bat(x - 1, y + 1) + 2 * bat(x, y + 1) + bat(x + 1, y + 1);
+      mag[y * w + x] = Math.sqrt(gx * gx + gy * gy) / 6;
+    }
+  }
+  const sorted = Array.from(mag).sort((a, b) => a - b);
+  const edgeThreshold = Math.max(28, sorted[Math.floor(n * 0.94)] || 28);
+  for (let i = 0; i < n; i++) {
+    const c = palette[idx[i]];
+    const p = i * 4;
+    if (mag[i] >= edgeThreshold) {
+      data[p] = Math.round(26 + c[0] * 0.15);
+      data[p + 1] = Math.round(22 + c[1] * 0.15);
+      data[p + 2] = Math.round(17 + c[2] * 0.15);
+    } else {
+      data[p] = c[0]; data[p + 1] = c[1]; data[p + 2] = c[2];
+    }
+    data[p + 3] = 255;
+  }
 }
 function drawDotsIn(root) {
   if (!state.dot) return;
@@ -1114,7 +1252,7 @@ function renderShowcase() {
   wm.className = 'sc-watermark ' + it.status;
   wm.innerHTML = `<span>${esc(title)}</span>`;
   setFrameImage($('#scFrame'), {
-    image: it.image, ko: it.ko, sci: it.sci
+    image: it.image, ko: it.ko, sci: it.sci, curatedId: it.id
   });
   const cap = $('#scCaption');
   if (it.size) { cap.textContent = it.size; cap.hidden = false; } else { cap.textContent = ''; cap.hidden = true; }
@@ -1133,7 +1271,11 @@ function renderShowcase() {
   $('#scProgress').innerHTML = list.map((c, k) =>
     `<button type="button" role="tab" aria-selected="${k === i}" aria-label="${esc(c.ko)}" data-sc-index="${k}" class="${k === i ? 'active' : ''}"></button>`
   ).join('');
-  if (state.dot) drawDotForFrame($('#scFrame'));
+  refreshDotNotes();
+  if (state.dot) {
+    drawDotForFrame($('#scFrame'));
+    playSpritePop($('#scFrame'), 0);
+  }
 }
 function CURATED_ITEM_VIEW(c) {
   const rec = c.classification || null;
@@ -1196,7 +1338,11 @@ function renderModal() {
   $('#mLinks').innerHTML = linksHTML(it);
   $('#mClass').textContent = it.classText || '';
   $('#mCredit').innerHTML = creditHTML(it);
-  if (state.dot) drawDotForFrame($('#mFrame'));
+  refreshDotNotes();
+  if (state.dot) {
+    drawDotForFrame($('#mFrame'));
+    playSpritePop($('#mFrame'), 0);
+  }
 }
 function creditHTML(it) {
   const bits = [];
@@ -1207,12 +1353,16 @@ function creditHTML(it) {
   } else {
     bits.push('이미지: 위키백과 · Wikimedia Commons · GBIF에 등록된 사진 없음(임의 그림으로 채우지 않음)');
   }
-  bits.push('‘도트로 변환’은 이 실제 사진을 브라우저 캔버스에서 즉시 픽셀화한 것으로, 새로운 그림을 만들지 않습니다.');
+  if (pixelSpriteOf(it)) {
+    bits.push('도트 캐릭터: 이 대표 종을 위해 도감 전용으로 새로 그린 레트로 픽셀 스프라이트(배경 투명)이며, ‘도트로 변환’을 누르면 실제 사진에서 이 캐릭터로 변신합니다.');
+  } else {
+    bits.push('‘도트로 변환’은 이 실제 사진을 브라우저 캔버스에서 16색 팔레트 양자화 + Sobel 외곽선 검출을 넣은 사진 기반 일러스트 도트 필터로 즉시 변환한 것입니다.');
+  }
   return bits.join('<br>');
 }
 
 /* ── 도트 변환 ──────────────────────────────────────────────── */
-function applyDotState() {
+function applyDotState(noPop) {
   document.body.classList.toggle('dot-on', state.dot);
   const lbl = state.dot ? '원본 사진 보기' : '도트로 변환';
   document.querySelectorAll('.dot-btn').forEach(b => { b.textContent = lbl; });
@@ -1223,7 +1373,53 @@ function applyDotState() {
     top.textContent = state.dot ? '원본 사진 보기' : '도트로 변환';
     top.setAttribute('aria-pressed', state.dot ? 'true' : 'false');
   }
-  if (state.dot) drawDotsIn(document);
+  refreshDotNotes();
+  if (state.dot) {
+    drawDotsIn(document);
+    if (!noPop) playSpritePop(document, 1);
+  }
+}
+function dotKindText(it) {
+  if (pixelSpriteOf(it)) return '대표 종 · 전용 도트 캐릭터';
+  const isCurated = !!(it && (it.curatedId || it.id));
+  return isCurated ? '전용 스프라이트 준비 중인 대표 종 · 사진 기반 도트 필터' : '일반 DB 종 · 사진 기반 도트 필터';
+}
+function refreshDotNotes() {
+  const fe = FEATURED.length ? FEATURED[((state.showcaseIndex % FEATURED.length) + FEATURED.length) % FEATURED.length] : null;
+  const scDed = !!pixelSpriteOf(fe);
+  const scNote = $('#scDotNote'), scRes = $('#scDotRes');
+  if (scNote) {
+    scNote.hidden = !state.dot;
+    scNote.textContent = dotKindText(fe);
+    scNote.classList.toggle('dedicated', scDed);
+  }
+  if (scRes) scRes.hidden = !state.dot || scDed;
+  const mNote = $('#mDotNote'), mRes = $('#mDotRes');
+  if (mNote && mRes) {
+    let mit = null;
+    if (state.modal && state.modal.list && state.modal.list.length) {
+      const len = state.modal.list.length;
+      mit = state.modal.list[((state.modal.idx % len) + len) % len];
+    }
+    const mDed = !!pixelSpriteOf(mit);
+    mNote.hidden = !(state.dot && state.modal);
+    if (state.modal) {
+      mNote.textContent = dotKindText(mit);
+      mNote.classList.toggle('dedicated', mDed);
+    }
+    mRes.hidden = !(state.dot && state.modal) || mDed;
+  }
+}
+function playSpritePop(root, stagger) {
+  const frames = (root || document).querySelectorAll('.img-frame.has-pixel');
+  frames.forEach((f, i) => {
+    const delay = stagger ? Math.min(i, 11) * 28 : 0;
+    f.classList.remove('sprite-pop');
+    void f.offsetWidth;
+    f.style.setProperty('--pop-delay', delay + 'ms');
+    f.classList.add('sprite-pop');
+    window.setTimeout(() => f.classList.remove('sprite-pop'), 580 + delay);
+  });
 }
 function toggleDot(force) {
   state.dot = typeof force === 'boolean' ? force : !state.dot;
@@ -1365,7 +1561,7 @@ function wireEvents() {
     if (resBtn) {
       state.dotRes = +resBtn.dataset.res;
       try { localStorage.setItem('yol_dot_res', String(state.dotRes)); } catch (err) {}
-      applyDotState();
+      applyDotState(true);
       return;
     }
     const card = e.target.closest('.card');
@@ -1378,7 +1574,7 @@ function wireEvents() {
     const dotResBtn = e.target.closest('.dot-res button');
     if (dotResBtn && dotResBtn.dataset.res) {
       state.dotRes = +dotResBtn.dataset.res;
-      applyDotState();
+      applyDotState(true);
     }
     const scDot = e.target.closest('[data-sc-dot]');
     if (scDot) { toggleDot(); return; }

@@ -124,8 +124,48 @@ body.dot-on .mode-chip{background:var(--forest);color:var(--ivory);}
   display:none;position:absolute;inset:0;width:100%;height:100%;
   object-fit:contain;image-rendering:pixelated;image-rendering:crisp-edges;
 }
+.img-frame .species-pixel{
+  display:none;position:absolute;inset:0;width:100%;height:100%;
+  object-fit:contain;image-rendering:pixelated;image-rendering:crisp-edges;
+  pointer-events:none;user-select:none;
+}
 body.dot-on .img-frame .species-dot{display:block;}
 body.dot-on .img-frame .species-img{visibility:hidden;}
+/* 대표 종 전용 레트로 도트 캐릭터 스프라이트 (배경 투명, 워터마크가 뒤로 비침) */
+.sc-frame .species-pixel{inset:10px;}
+.card .img-frame .species-pixel{inset:6px;}
+body.dot-on .img-frame.has-pixel .species-pixel{display:block;}
+body.dot-on .img-frame.has-pixel .species-dot{display:none;}
+body.dot-on .card .img-frame.has-pixel{background:#F3EFE2;}
+.img-frame.no-img .species-pixel{display:none !important;}
+.img-frame.sprite-pop .species-pixel{
+  animation:spriteMorph .5s cubic-bezier(.2,.85,.3,1.25) var(--pop-delay,0ms) both;
+}
+@keyframes spriteMorph{
+  0%{transform:scale(.7) rotate(-5deg);opacity:0;filter:brightness(2.2) saturate(.1);}
+  30%{transform:scale(1.13) rotate(3deg);opacity:1;filter:brightness(1.45);}
+  55%{transform:scale(.95) rotate(-2deg);filter:brightness(1.1);}
+  78%{transform:scale(1.03) rotate(1deg);}
+  100%{transform:scale(1) rotate(0deg);opacity:1;filter:none;}
+}
+.dot-kind-mini{
+  display:none;position:absolute;right:6px;bottom:6px;z-index:3;
+  font-size:9.5px;font-weight:700;letter-spacing:.02em;line-height:1.4;
+  padding:2px 7px;border-radius:999px;border:1px solid var(--line);
+  background:rgba(243,239,226,.94);color:var(--forest-2);white-space:nowrap;
+}
+body.dot-on .card .img-frame .dot-kind-mini{display:inline-block;}
+.img-frame.no-img .dot-kind-mini{display:none !important;}
+.dot-mode-note{
+  display:inline-flex;align-items:center;gap:6px;
+  font-size:11.5px;font-weight:700;letter-spacing:.01em;line-height:1.4;
+  padding:4px 11px;border-radius:999px;border:1px solid var(--line);
+  background:rgba(250,247,238,.82);color:var(--forest-2);
+}
+.dot-mode-note::before{content:"";width:8px;height:8px;border-radius:2px;background:var(--sage);flex:0 0 auto;}
+.dot-mode-note.dedicated{background:var(--forest);color:var(--ivory);border-color:var(--forest);}
+.dot-mode-note.dedicated::before{background:#E8C36A;}
+.dot-mode-note[hidden]{display:none;}
 .img-none{
   display:none;flex-direction:column;align-items:center;justify-content:center;gap:4px;
   position:absolute;inset:0;padding:14px;text-align:center;color:var(--muted);
