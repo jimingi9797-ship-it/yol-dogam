@@ -1097,6 +1097,27 @@ function setFrameImage(frame, it) {
   if (canvas) { canvas.width = canvas.width; }
   if (state.dot) drawDotForFrame(frame);
 }
+let _dotScratch = null;
+function boxSmoothRGB(imgData) {
+  const { data, width: w, height: h } = imgData;
+  const src = new Uint8ClampedArray(data);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let r = 0, g = 0, b = 0, n = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const yy = y + dy; if (yy < 0 || yy >= h) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx; if (xx < 0 || xx >= w) continue;
+          const j = (yy * w + xx) * 4;
+          const wt = (dx === 0 && dy === 0) ? 2 : 1;
+          r += src[j] * wt; g += src[j + 1] * wt; b += src[j + 2] * wt; n += wt;
+        }
+      }
+      const i = (y * w + x) * 4;
+      data[i] = r / n; data[i + 1] = g / n; data[i + 2] = b / n;
+    }
+  }
+}
 function drawDotForFrame(frame) {
   if (frame.classList.contains('has-pixel')) return; // 대표 종은 전용 도트 캐릭터 스프라이트로 변신
   const img = frame.querySelector('.species-img');
@@ -1106,20 +1127,36 @@ function drawDotForFrame(frame) {
   const w = res;
   const h = Math.max(1, Math.round(res * img.naturalHeight / img.naturalWidth));
   canvas.width = w; canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.clearRect(0, 0, w, h);
-  try { ctx.drawImage(img, 0, 0, w, h); } catch (e) { return; /* 캔버스 오염 시 무시 */ }
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   try {
+    // 1) 축소 전 노이즈 정리: 4배 중간 해상도에서 3×3 박스 스무딩 → 다운샘플
+    const iw = Math.max(w, Math.min(img.naturalWidth, w * 4));
+    const ih = Math.max(1, Math.round(iw * img.naturalHeight / img.naturalWidth));
+    if (!_dotScratch) _dotScratch = document.createElement('canvas');
+    const sc = _dotScratch;
+    sc.width = iw; sc.height = ih;
+    const sctx = sc.getContext('2d', { willReadFrequently: true });
+    sctx.imageSmoothingEnabled = true;
+    sctx.imageSmoothingQuality = 'high';
+    sctx.clearRect(0, 0, iw, ih);
+    sctx.drawImage(img, 0, 0, iw, ih);
+    try { const sid = sctx.getImageData(0, 0, iw, ih); boxSmoothRGB(sid); sctx.putImageData(sid, 0, 0); } catch (e) { /* 오염 캔버스면 스무딩 생략 */ }
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(sc, 0, 0, w, h);
     const id = ctx.getImageData(0, 0, w, h);
     stylizeDotFilter(id);
     ctx.putImageData(id, 0, 0);
-  } catch (e) { /* 캔버스 오염 시 원본 다운샘플 유지 */ }
+  } catch (e) { /* 캔버스 오염 시 무시 */ }
 }
 
 /* ── 사진 기반 일러스트 도트 필터 (일반 DB 종용) ──────────────
-   채도·대비 보정 → Median-cut 16색 팔레트 양자화 → Sobel 외곽선 검출 → 진한 픽셀 잉크 */
+   사전 스무딩 → 채도·대비 보정 → 코너 배경 감지(아이보리 #F3EFE2 정리) →
+   Median-cut + K-means 14색 팔레트 → 4×4 Bayer 약한 디더링 →
+   Sobel 외곽선(#1B1B18 1px 잉크) → image-rendering:pixelated 업스케일 */
+const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 function medianCutPalette(px, n, k) {
   let boxes = [[...Array(n).keys()]];
   const range = (box, c) => {
@@ -1145,39 +1182,92 @@ function medianCutPalette(px, n, k) {
   return boxes.filter(b => b.length).map(box => {
     let r = 0, g = 0, bl = 0;
     for (let i = 0; i < box.length; i++) { const p = box[i] * 3; r += px[p]; g += px[p + 1]; bl += px[p + 2]; }
-    return [Math.round(r / box.length), Math.round(g / box.length), Math.round(bl / box.length)];
+    return [r / box.length, g / box.length, bl / box.length];
   });
+}
+function kmeansRefine(px, n, cent, iters) {
+  const k = cent.length;
+  for (let it = 0; it < iters; it++) {
+    const sr = new Float32Array(k), sg = new Float32Array(k), sb = new Float32Array(k);
+    const cnt = new Int32Array(k);
+    for (let i = 0; i < n; i++) {
+      const r = px[i * 3], g = px[i * 3 + 1], b = px[i * 3 + 2];
+      let best = 0, bd = Infinity;
+      for (let c = 0; c < k; c++) {
+        const q = cent[c];
+        const d = (r - q[0]) * (r - q[0]) + (g - q[1]) * (g - q[1]) + (b - q[2]) * (b - q[2]);
+        if (d < bd) { bd = d; best = c; }
+      }
+      sr[best] += r; sg[best] += g; sb[best] += b; cnt[best]++;
+    }
+    let moved = 0;
+    for (let c = 0; c < k; c++) {
+      if (!cnt[c]) continue;
+      const nr = sr[c] / cnt[c], ng = sg[c] / cnt[c], nb = sb[c] / cnt[c];
+      moved += Math.abs(nr - cent[c][0]) + Math.abs(ng - cent[c][1]) + Math.abs(nb - cent[c][2]);
+      cent[c] = [nr, ng, nb];
+    }
+    if (moved < 1.5) break;
+  }
+  return cent;
 }
 function stylizeDotFilter(imgData) {
   const { data, width: w, height: h } = imgData;
   const n = w * h;
   if (!n) return;
-  const px = new Uint8ClampedArray(n * 3);
-  const lum = new Float32Array(n);
-  const SAT = 1.38, CON = 1.14;
+  const px = new Float32Array(n * 3);
+  const SAT = 1.32, CON = 1.10;
   for (let i = 0; i < n; i++) {
     const p = i * 4, r = data[p], g = data[p + 1], b = data[p + 2];
     const l = 0.299 * r + 0.587 * g + 0.114 * b;
     const r2 = l + (r - l) * SAT, g2 = l + (g - l) * SAT, b2 = l + (b - l) * SAT;
-    const cr = Math.max(0, Math.min(255, (r2 - 128) * CON + 128));
-    const cg = Math.max(0, Math.min(255, (g2 - 128) * CON + 128));
-    const cb = Math.max(0, Math.min(255, (b2 - 128) * CON + 128));
-    px[i * 3] = cr; px[i * 3 + 1] = cg; px[i * 3 + 2] = cb;
-    lum[i] = 0.299 * cr + 0.587 * cg + 0.114 * cb;
+    px[i * 3] = Math.max(0, Math.min(255, (r2 - 128) * CON + 128));
+    px[i * 3 + 1] = Math.max(0, Math.min(255, (g2 - 128) * CON + 128));
+    px[i * 3 + 2] = Math.max(0, Math.min(255, (b2 - 128) * CON + 128));
   }
-  const palette = medianCutPalette(px, n, 16);
-  const idx = new Uint8Array(n);
-  for (let i = 0; i < n; i++) {
-    const r = px[i * 3], g = px[i * 3 + 1], b = px[i * 3 + 2];
-    let best = 0, bd = Infinity;
-    for (let c = 0; c < palette.length; c++) {
-      const q = palette[c];
-      const d = (r - q[0]) * (r - q[0]) + (g - q[1]) * (g - q[1]) + (b - q[2]) * (b - q[2]);
-      if (d < bd) { bd = d; best = c; }
+  // 4) 코너 배경 감지: 네 모서리가 거의 같은 밝은 무채색이면 그 배경만 아이보리(#F3EFE2)로 보수적 정리
+  const cs = Math.min(4, w, h);
+  const corner = (x0, y0) => {
+    let r = 0, g = 0, b = 0, c = 0;
+    for (let y = y0; y < y0 + cs; y++) for (let x = x0; x < x0 + cs; x++) { const p = (y * w + x) * 3; r += px[p]; g += px[p + 1]; b += px[p + 2]; c++; }
+    return [r / c, g / c, b / c];
+  };
+  const corners = [corner(0, 0), corner(w - cs, 0), corner(0, h - cs), corner(w - cs, h - cs)];
+  let spread = 0;
+  for (let a = 0; a < 4; a++) for (let b = a + 1; b < 4; b++) {
+    spread = Math.max(spread, Math.abs(corners[a][0] - corners[b][0]), Math.abs(corners[a][1] - corners[b][1]), Math.abs(corners[a][2] - corners[b][2]));
+  }
+  const br = (corners[0][0] + corners[1][0] + corners[2][0] + corners[3][0]) / 4;
+  const bg = (corners[0][1] + corners[1][1] + corners[2][1] + corners[3][1]) / 4;
+  const bb = (corners[0][2] + corners[1][2] + corners[2][2] + corners[3][2]) / 4;
+  const bgLum = 0.299 * br + 0.587 * bg + 0.114 * bb;
+  const bgChroma = Math.max(br, bg, bb) - Math.min(br, bg, bb);
+  if (spread < 28 && bgLum > 190 && bgChroma < 34) {
+    for (let i = 0; i < n; i++) {
+      const p = i * 3;
+      const dr = px[p] - br, dg = px[p + 1] - bg, db = px[p + 2] - bb;
+      if (dr * dr + dg * dg + db * db < 36 * 36) { px[p] = 243; px[p + 1] = 239; px[p + 2] = 226; }
     }
-    idx[i] = best;
   }
-  // 양자화 색 기준 휘도 + 3×3 완화 필터(노이즈성 외곽선 방지)
+  // 2) 팔레트: Median-cut 씨앗 14색 + K-means 다듬기 → 4×4 Bayer 약한 디더링 후 배정
+  const palette = kmeansRefine(px, n, medianCutPalette(px, n, 14), 6);
+  const idx = new Uint8Array(n);
+  const DITHER = 13;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x, p = i * 3;
+      const off = (BAYER4[(y & 3) * 4 + (x & 3)] / 15 - 0.5) * DITHER;
+      const r = px[p] + off, g = px[p + 1] + off, b = px[p + 2] + off;
+      let best = 0, bd = Infinity;
+      for (let c = 0; c < palette.length; c++) {
+        const q = palette[c];
+        const d = (r - q[0]) * (r - q[0]) + (g - q[1]) * (g - q[1]) + (b - q[2]) * (b - q[2]);
+        if (d < bd) { bd = d; best = c; }
+      }
+      idx[i] = best;
+    }
+  }
+  // 3) Sobel 외곽선 검출 → 진한 차콜 잉크(#1B1B18) 1px 픽셀 아웃라인
   const qlum = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const c = palette[idx[i]];
@@ -1204,16 +1294,14 @@ function stylizeDotFilter(imgData) {
     }
   }
   const sorted = Array.from(mag).sort((a, b) => a - b);
-  const edgeThreshold = Math.max(28, sorted[Math.floor(n * 0.94)] || 28);
+  const edgeThreshold = Math.max(26, sorted[Math.floor(n * 0.92)] || 26);
   for (let i = 0; i < n; i++) {
-    const c = palette[idx[i]];
     const p = i * 4;
     if (mag[i] >= edgeThreshold) {
-      data[p] = Math.round(26 + c[0] * 0.15);
-      data[p + 1] = Math.round(22 + c[1] * 0.15);
-      data[p + 2] = Math.round(17 + c[2] * 0.15);
+      data[p] = 27; data[p + 1] = 27; data[p + 2] = 24; // #1B1B18
     } else {
-      data[p] = c[0]; data[p + 1] = c[1]; data[p + 2] = c[2];
+      const c = palette[idx[i]];
+      data[p] = Math.round(c[0]); data[p + 1] = Math.round(c[1]); data[p + 2] = Math.round(c[2]);
     }
     data[p + 3] = 255;
   }
@@ -1356,7 +1444,7 @@ function creditHTML(it) {
   if (pixelSpriteOf(it)) {
     bits.push('도트 캐릭터: 이 대표 종을 위해 도감 전용으로 새로 그린 레트로 픽셀 스프라이트(배경 투명)이며, ‘도트로 변환’을 누르면 실제 사진에서 이 캐릭터로 변신합니다.');
   } else {
-    bits.push('‘도트로 변환’은 이 실제 사진을 브라우저 캔버스에서 16색 팔레트 양자화 + Sobel 외곽선 검출을 넣은 사진 기반 일러스트 도트 필터로 즉시 변환한 것입니다.');
+    bits.push('‘도트로 변환’은 이 실제 사진을 브라우저 캔버스에서 사전 스무딩 → 14색 팔레트(K-means) 양자화 → 약한 4×4 Bayer 디더링 → Sobel 외곽선(#1B1B18) → 코너 배경 아이보리 정리를 거치는 사진 기반 일러스트 도트 필터로 즉시 변환한 것입니다.');
   }
   return bits.join('<br>');
 }
